@@ -40,6 +40,11 @@
 #include <app-common/zap-generated/ids/Attributes.h>
 #include <app-common/zap-generated/ids/Clusters.h>
 
+#if defined(CONFIG_BT_MESH_DEVICE_MATTER) && CONFIG_BT_MESH_DEVICE_MATTER
+#include <matter_blemesh_common.h>
+#include <app/server/Server.h>
+#endif
+
 #if defined(CONFIG_EXAMPLE_MATTER_BRIDGE) && CONFIG_EXAMPLE_MATTER_BRIDGE
 
 using namespace ::chip;
@@ -74,6 +79,16 @@ static void example_matter_bridge_task(void *pvParameters)
     if (err != CHIP_NO_ERROR) {
         ChipLogProgress(DeviceLayer, "matter_core_start failed!");
     }
+
+#if defined(CONFIG_BT_MESH_DEVICE_MATTER) && CONFIG_BT_MESH_DEVICE_MATTER
+    /* If already commissioned on this boot, start Mesh immediately.
+     * If not yet commissioned, matter_core handles it via kCommissioningComplete. */
+    if (chip::Server::GetInstance().GetFabricTable().FabricCount() > 0) {
+        PlatformMgr().ScheduleWork([](intptr_t) {
+            matter_blemesh_post_commissioning_init();
+        }, 0);
+    }
+#endif
 
     err = matter_interaction_start_downlink();
     if (err != CHIP_NO_ERROR) {

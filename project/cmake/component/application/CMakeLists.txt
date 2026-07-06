@@ -58,6 +58,7 @@ ameba_list_append(private_sources
 
     # Matter BLE
     ${BTDIR}/matter_blemgr_common.c
+    ${BTDIR}/matter_blemesh_common.c
 
     # Matter KV
     ${PORTDIR}/matter_kv.c

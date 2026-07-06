@@ -55,5 +55,10 @@ menu "Matter Config"
             int
             default 14336
             depends on MATTER_SECURE_EN
+        config BT_MESH_DEVICE_MATTER
+            bool "Enable BLE Mesh with Matter coexistence"
+            default n
+            depends on BLE_MATTER_ADAPTER && BT_HAS_MESH
+            select BT_MESH_DEVICE_SUPPORT
     endif
 endmenu

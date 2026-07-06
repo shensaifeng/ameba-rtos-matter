@@ -22,6 +22,9 @@
 
 #include <matter_core.h>
 #include <matter_kvs.h>
+#if defined(CONFIG_BT_MESH_DEVICE_MATTER) && CONFIG_BT_MESH_DEVICE_MATTER
+#include <matter_blemesh_common.h>
+#endif
 #include <matter_data_providers.h>
 #include <matter_device_utils.h>
 #include <matter_events.h>
@@ -184,6 +187,11 @@ void matter_core_device_callback_internal(const ChipDeviceEvent *event, intptr_t
     case DeviceEventType::kCommissioningComplete:
         ChipLogProgress(DeviceLayer, "Commissioning Complete");
         chip::DeviceLayer::Internal::AmebaUtils::SetCurrentProvisionedNetwork();
+#if defined(CONFIG_BT_MESH_DEVICE_MATTER) && CONFIG_BT_MESH_DEVICE_MATTER
+        PlatformMgr().ScheduleWork([](intptr_t) {
+            matter_blemesh_post_commissioning_init();
+        }, 0);
+#endif
         break;
 #if defined(CONFIG_ENABLE_AMEBA_FABRIC_OBSERVER) && (CONFIG_ENABLE_AMEBA_FABRIC_OBSERVER == 1)
     case DeviceEventType::kEvent_CommissioningSessionEstablishmentStarted:

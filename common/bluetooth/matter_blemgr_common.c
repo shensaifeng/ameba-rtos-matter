@@ -4,6 +4,9 @@
 #if defined(CONFIG_BLE_MATTER_ADAPTER) && CONFIG_BLE_MATTER_ADAPTER
 #include <string.h>
 #include <matter_blemgr_common.h>
+#if defined(CONFIG_BT_MESH_DEVICE_MATTER) && CONFIG_BT_MESH_DEVICE_MATTER
+#include <matter_blemesh_common.h>
+#endif
 
 /*============================================================================*
  *                              Constants
