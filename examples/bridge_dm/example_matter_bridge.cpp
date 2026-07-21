@@ -55,11 +55,6 @@ using namespace ::chip::app::Clusters;
 MatterBridge bridge;
 Node &node = Node::getInstance();
 
-EmberAfDeviceType gBridgedOnOffDeviceTypes[] = {
-    { DEVICE_TYPE_LO_ON_OFF_LIGHT, DEVICE_VERSION_DEFAULT },
-    { DEVICE_TYPE_BRIDGED_NODE, DEVICE_VERSION_DEFAULT },
-};
-
 static void example_matter_bridge_task(void *pvParameters)
 {
     matter_wifi_wait();
@@ -104,19 +99,9 @@ static void example_matter_bridge_task(void *pvParameters)
 
     bridge.Init(node);
 
-    EndpointConfig bridgedonoffEndpointConfig;
-    Presets::Endpoints::matter_dimmable_light_preset(&bridgedonoffEndpointConfig);
-
-    chip::EndpointId firstBridgedDeviceEndpointId;
-    firstBridgedDeviceEndpointId = bridge.addBridgedEndpoint(bridgedonoffEndpointConfig, Span<const EmberAfDeviceType>(gBridgedOnOffDeviceTypes));
-
-    if (xTaskCreate(matter_customer_bridge_code, ((const char *)"matter_customer_bridge_code"), 1024, NULL, tskIDLE_PRIORITY + 1, NULL) != pdPASS) {
-        printf("\r%s xTaskCreate(matter_customer_bridge_code) failed", __FUNCTION__);
+    if (xTaskCreate(matter_customer_bridge_code, ((const char *)"matter_customer_bridge_code"), 2048, NULL, tskIDLE_PRIORITY + 1, NULL) != pdPASS) {
+        ChipLogProgress(DeviceLayer, "%s xTaskCreate(matter_customer_bridge_code) failed", __FUNCTION__);
     }
-
-    vTaskDelay(20000);
-
-    bridge.removeBridgedEndpoint(firstBridgedDeviceEndpointId);
 
     vTaskDelete(NULL);
 }

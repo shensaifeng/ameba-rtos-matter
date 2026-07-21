@@ -59,6 +59,8 @@ ameba_list_append(private_sources
     # Matter BLE
     ${BTDIR}/matter_blemgr_common.c
     ${BTDIR}/matter_blemesh_common.c
+    ${BTDIR}/matter_blemesh_node_table.c
+    ${BTDIR}/atcmd_bt_mesh_bridge.c
 
     # Matter KV
     ${PORTDIR}/matter_kv.c

@@ -1,6 +1,7 @@
 #include <matter_drivers.h>
 #include <matter_interaction.h>
 #include <bridge_dm_driver.h>
+#include <matter_data_model_presets.h>
 #include <lwip/sockets.h>
 #include <wifi_conf.h>
 
@@ -14,7 +15,10 @@
 #include <app-common/zap-generated/ids/Clusters.h>
 #include <protocols/interaction_model/StatusCode.h>
 
-#include <lib/support/ZclString.h>
+#if defined(CONFIG_BT_MESH_DEVICE_MATTER) && CONFIG_BT_MESH_DEVICE_MATTER
+#include <matter_blemesh_common.h>
+#include <matter_blemesh_node_table.h>
+#endif
 
 using namespace ::chip;
 using namespace ::chip::app;
@@ -23,9 +27,42 @@ using namespace ::chip::Platform;
 using namespace ::chip::app::Clusters;
 using chip::Protocols::InteractionModel::Status;
 
-MatterBridgedDeviceOnOff ALight1("Light 1", "Office");
+/*============================================================================*
+ *                       Bridged Device Types
+ *============================================================================*/
+static const EmberAfDeviceType kBridgedOnOffDeviceTypes[] = {
+    { DEVICE_TYPE_LO_ON_OFF_LIGHT, DEVICE_VERSION_DEFAULT },
+    { DEVICE_TYPE_BRIDGED_NODE,    DEVICE_VERSION_DEFAULT },
+};
 
+/*============================================================================*
+ *                       Mesh → Matter Mapping Table
+ *============================================================================*/
+struct MeshEndpointEntry {
+    uint16_t               addr;
+    MatterBridgedDeviceOnOff *dev;
+    chip::EndpointId       endpointId;
+};
+
+static std::vector<MeshEndpointEntry> sMeshEndpointMap;
+
+extern "C" uint16_t matter_blemesh_get_endpoint_id(uint16_t addr)
+{
+    for (auto &e : sMeshEndpointMap) {
+        if (e.addr == addr) {
+            return (uint16_t)e.endpointId;
+        }
+    }
+    return 0xFFFF;
+}
+
+extern MatterBridge bridge;
+
+/*============================================================================*
+ *                       Reporting Helpers
+ *============================================================================*/
 namespace {
+
 void CallReportingCallback(intptr_t closure)
 {
     auto path = reinterpret_cast<app::ConcreteAttributePath *>(closure);
@@ -38,42 +75,52 @@ void ScheduleReportingCallback(MatterBridgeDevice *dev, ClusterId cluster, Attri
     auto *path = Platform::New<app::ConcreteAttributePath>(dev->GetEndpointId(), cluster, attribute);
     PlatformMgr().ScheduleWork(CallReportingCallback, reinterpret_cast<intptr_t>(path));
 }
+
 } // anonymous namespace
 
+/*============================================================================*
+ *                       Device Change Callbacks
+ *============================================================================*/
 void HandleDeviceStatusChanged(MatterBridgeDevice *dev, MatterBridgeDevice::Changed_t itemChangedMask)
 {
-    if (itemChangedMask & MatterBridgeDevice::kChanged_Reachable)
-    {
-        ScheduleReportingCallback(dev, BridgedDeviceBasicInformation::Id, BridgedDeviceBasicInformation::Attributes::Reachable::Id);
+    if (itemChangedMask & MatterBridgeDevice::kChanged_Reachable) {
+        ScheduleReportingCallback(dev, BridgedDeviceBasicInformation::Id,
+                                  BridgedDeviceBasicInformation::Attributes::Reachable::Id);
     }
-
-    if (itemChangedMask & MatterBridgeDevice::kChanged_Name)
-    {
-        ScheduleReportingCallback(dev, BridgedDeviceBasicInformation::Id, BridgedDeviceBasicInformation::Attributes::NodeLabel::Id);
+    if (itemChangedMask & MatterBridgeDevice::kChanged_Name) {
+        ScheduleReportingCallback(dev, BridgedDeviceBasicInformation::Id,
+                                  BridgedDeviceBasicInformation::Attributes::NodeLabel::Id);
     }
 }
 
-void HandleDeviceOnOffStatusChanged(MatterBridgedDeviceOnOff *dev, MatterBridgedDeviceOnOff::Changed_t itemChangedMask)
+void HandleDeviceOnOffStatusChanged(MatterBridgedDeviceOnOff *dev,
+                                    MatterBridgedDeviceOnOff::Changed_t itemChangedMask)
 {
-    if (itemChangedMask & (MatterBridgedDeviceOnOff::kChanged_Reachable | MatterBridgedDeviceOnOff::kChanged_Name | MatterBridgedDeviceOnOff::kChanged_Location))
-    {
-        HandleDeviceStatusChanged(static_cast<MatterBridgeDevice *>(dev), (MatterBridgeDevice::Changed_t) itemChangedMask);
+    if (itemChangedMask & (MatterBridgedDeviceOnOff::kChanged_Reachable |
+                           MatterBridgedDeviceOnOff::kChanged_Name      |
+                           MatterBridgedDeviceOnOff::kChanged_Location)) {
+        HandleDeviceStatusChanged(static_cast<MatterBridgeDevice *>(dev),
+                                  (MatterBridgeDevice::Changed_t)itemChangedMask);
     }
-
-    if (itemChangedMask & MatterBridgedDeviceOnOff::kChanged_OnOff)
-    {
+    if (itemChangedMask & MatterBridgedDeviceOnOff::kChanged_OnOff) {
         ScheduleReportingCallback(dev, OnOff::Id, OnOff::Attributes::OnOff::Id);
     }
 }
 
+/*============================================================================*
+ *                       Init
+ *============================================================================*/
 CHIP_ERROR matter_driver_bridge_light_init(void)
 {
-    ALight1.SetReachable(true);
-    ALight1.SetChangeCallback(&HandleDeviceOnOffStatusChanged);
-
+#if defined(CONFIG_BT_MESH_DEVICE_MATTER) && CONFIG_BT_MESH_DEVICE_MATTER
+    matter_blemesh_node_table_init();
+#endif
     return CHIP_NO_ERROR;
 }
 
+/*============================================================================*
+ *                       Uplink Handler (Matter → Mesh)
+ *============================================================================*/
 void matter_driver_uplink_update_handler(AppEvent *aEvent)
 {
     chip::app::ConcreteAttributePath path = aEvent->path;
@@ -81,9 +128,14 @@ void matter_driver_uplink_update_handler(AppEvent *aEvent)
     switch (path.mClusterId)
     {
     case Clusters::OnOff::Id:
-        if (path.mAttributeId == Clusters::OnOff::Attributes::OnOff::Id)
-        {
-            ALight1.Set(aEvent->value._u8, true);
+        if (path.mAttributeId == Clusters::OnOff::Attributes::OnOff::Id) {
+            for (auto &e : sMeshEndpointMap) {
+                if (e.endpointId == path.mEndpointId) {
+                    e.dev->Set(aEvent->value._u8, true);
+                    matter_blemesh_onoff_set(e.addr, aEvent->value._u8);
+                    break;
+                }
+            }
         }
         break;
     case Clusters::Identify::Id:
@@ -91,11 +143,11 @@ void matter_driver_uplink_update_handler(AppEvent *aEvent)
     default:
         break;
     }
-
-exit:
-    return;
 }
 
+/*============================================================================*
+ *                       Downlink Handler (Mesh → Matter)
+ *============================================================================*/
 void matter_driver_downlink_update_handler(AppEvent *event)
 {
     chip::DeviceLayer::PlatformMgr().LockChipStack();
@@ -107,49 +159,114 @@ void matter_driver_downlink_update_handler(AppEvent *event)
     chip::DeviceLayer::PlatformMgr().UnlockChipStack();
 }
 
-// add more stuff inside this bridgeData if needed
-typedef struct {
-    uint8_t type;
-    uint8_t *payload;
-} bridgeData;
+/*============================================================================*
+ *                       Downlink Report (Mesh → Matter)
+ *============================================================================*/
+struct MeshDownlinkReport {
+    uint16_t addr;
+    uint8_t  on_off;
+};
+
+static void MatterBridgeDownlinkReportHandler(intptr_t arg)
+{
+    auto *report = reinterpret_cast<MeshDownlinkReport *>(arg);
+    for (auto &e : sMeshEndpointMap) {
+        if (e.addr == report->addr) {
+            e.dev->Set(report->on_off, true);
+            ChipLogProgress(DeviceLayer, "[BRIDGE] Mesh 0x%04x -> Matter: %s",
+                            report->addr, report->on_off ? "ON" : "OFF");
+            break;
+        }
+    }
+    Platform::Delete(report);
+}
+
+extern "C" void matter_blemesh_downlink_report(uint16_t src_addr, uint8_t on_off)
+{
+    MeshDownlinkReport *report = Platform::New<MeshDownlinkReport>();
+    if (report == nullptr) {
+        ChipLogError(DeviceLayer, "[BRIDGE] OOM for downlink report");
+        return;
+    }
+    report->addr   = src_addr;
+    report->on_off = on_off;
+    PlatformMgr().ScheduleWork(MatterBridgeDownlinkReportHandler,
+                               reinterpret_cast<intptr_t>(report));
+}
+
+/*============================================================================*
+ *                       Customer Bridge Code
+ *============================================================================*/
+#if defined(CONFIG_BT_MESH_DEVICE_MATTER) && CONFIG_BT_MESH_DEVICE_MATTER
+
+static void handle_mesh_inject(const MeshNodeEvent &evt)
+{
+    /* Skip if already mapped */
+    for (auto &e : sMeshEndpointMap) {
+        if (e.addr == evt.node.addr) {
+            ChipLogProgress(DeviceLayer, "[BRIDGE] mesh 0x%04x already mapped, skip",
+                            evt.node.addr);
+            return;
+        }
+    }
+
+    EndpointConfig cfg;
+    Presets::Endpoints::matter_dimmable_light_preset(&cfg);
+
+    MatterBridgedDeviceOnOff *dev = new MatterBridgedDeviceOnOff(evt.node.name, "Mesh");
+    dev->SetReachable(true);
+    dev->SetChangeCallback(&HandleDeviceOnOffStatusChanged);
+
+    chip::EndpointId epId = bridge.addBridgedEndpoint(
+        cfg, Span<const EmberAfDeviceType>(kBridgedOnOffDeviceTypes));
+    dev->SetEndpointId(epId);
+
+    sMeshEndpointMap.push_back({ evt.node.addr, dev, epId });
+    ChipLogProgress(DeviceLayer, "[BRIDGE] mesh 0x%04x -> EP%u [%s]",
+                    evt.node.addr, epId, evt.node.name);
+}
+
+static void handle_mesh_remove(const MeshNodeEvent &evt)
+{
+    for (auto it = sMeshEndpointMap.begin(); it != sMeshEndpointMap.end(); ++it) {
+        if (it->addr == evt.node.addr) {
+            bridge.removeBridgedEndpoint(it->endpointId);
+            delete it->dev;
+            sMeshEndpointMap.erase(it);
+            ChipLogProgress(DeviceLayer, "[BRIDGE] removed mesh 0x%04x", evt.node.addr);
+            return;
+        }
+    }
+    ChipLogProgress(DeviceLayer, "[BRIDGE] remove: 0x%04x not found", evt.node.addr);
+}
 
 void matter_customer_bridge_code(void *param)
 {
-    bridgeData *dummy;
-    // this code will be implemented by customer
-    while (1)
-    {
-        if (0 /* check for incoming bridgeData and put into dummy_buffer (malloc) */)
-        {
-            // setup downlink_event
-            int type = 3; //dummy->type;
-            switch (type)
-            {
-            case 1:
-                // add new endpoint
-                break;
-            case 2:
-                // remove endpoint
-                break;
-            case 3:
-                {
-                    // attribute change
-                    uint8_t state = 1; //dummy->payload;
-                    AppEvent downlink_event;
-                    downlink_event.Type     = AppEvent::kEventType_Downlink_OnOff;  // assume this is a on/off command
-                    downlink_event.value._u8 = (uint8_t) state; // toggle
-                    downlink_event.mHandler = matter_driver_downlink_update_handler;
-                    PostDownlinkEvent(&downlink_event);
-                }
-                break;
-            case 4:
-                // some other stuff, up to you
-                break;
-            default:
-                break;
-            }
-            vTaskDelay(100);
+    (void)param;
+    MeshNodeEvent evt;
+
+    ChipLogProgress(DeviceLayer, "[BRIDGE] customer bridge code started, waiting for mesh nodes");
+
+    while (1) {
+        if (matter_blemesh_node_receive(&evt, 5000) != 0) {
+            continue; /* timeout, nothing to do */
         }
+        if (evt.type == MESH_NODE_EVT_INJECT) {
+            handle_mesh_inject(evt);
+        } else if (evt.type == MESH_NODE_EVT_REMOVE) {
+            handle_mesh_remove(evt);
+        }
+    }
+}
+
+#else /* !CONFIG_BT_MESH_DEVICE_MATTER */
+
+void matter_customer_bridge_code(void *param)
+{
+    (void)param;
+    while (1) {
         vTaskDelay(500);
     }
 }
+
+#endif /* CONFIG_BT_MESH_DEVICE_MATTER */
