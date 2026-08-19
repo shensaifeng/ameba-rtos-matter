@@ -122,6 +122,11 @@ if(CONFIG_BLE_MATTER_ADAPTER)
 else()
     ameba_list_append(matter_defintions CONFIG_MATTER_BLEMGR_ADAPTER=0)
 endif()
+if(CONFIG_BT_MESH_DEVICE_MATTER)
+    ameba_list_append(matter_defintions CONFIG_BT_MESH_DEVICE_MATTER=1)
+else()
+    ameba_list_append(matter_defintions CONFIG_BT_MESH_DEVICE_MATTER=0)
+endif()
 
 # Chip IPv4 
 if(CHIP_ENABLE_IPV4)

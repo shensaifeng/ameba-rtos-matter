@@ -662,6 +662,26 @@ void matter_cluster_level_control_server(ClusterConfig *clusterConfig)
     clusterConfig->functionConfigs.push_back((EmberAfGenericClusterFunction) MatterLevelControlClusterServerShutdownCallback);
 }
 
+void matter_cluster_bridged_device_basic_information_server(ClusterConfig *clusterConfig)
+{
+    // Cluster 0x0039 - BridgedDeviceBasicInformation
+    AttributeConfig nodeLabel(0x00000005, ZAP_TYPE(CHAR_STRING), ZAP_EMPTY_DEFAULT(), 33,
+        ZAP_ATTRIBUTE_MASK(EXTERNAL_STORAGE) | ZAP_ATTRIBUTE_MASK(READABLE) | ZAP_ATTRIBUTE_MASK(WRITABLE));
+    AttributeConfig reachable(0x0000000B, ZAP_TYPE(BOOLEAN), ZAP_SIMPLE_DEFAULT(1), 1,
+        ZAP_ATTRIBUTE_MASK(EXTERNAL_STORAGE) | ZAP_ATTRIBUTE_MASK(READABLE));
+    AttributeConfig featureMap(0x0000FFFC, ZAP_TYPE(BITMAP32), ZAP_SIMPLE_DEFAULT(0), 4,
+        ZAP_ATTRIBUTE_MASK(EXTERNAL_STORAGE) | ZAP_ATTRIBUTE_MASK(READABLE));
+    AttributeConfig clusterRevision(0x0000FFFD, ZAP_TYPE(INT16U), ZAP_SIMPLE_DEFAULT(2), 2,
+        ZAP_ATTRIBUTE_MASK(EXTERNAL_STORAGE) | ZAP_ATTRIBUTE_MASK(READABLE));
+
+    clusterConfig->clusterId = 0x00000039;
+    clusterConfig->mask = ZAP_CLUSTER_MASK(SERVER);
+    clusterConfig->attributeConfigs.push_back(nodeLabel);
+    clusterConfig->attributeConfigs.push_back(reachable);
+    clusterConfig->attributeConfigs.push_back(featureMap);
+    clusterConfig->attributeConfigs.push_back(clusterRevision);
+}
+
 } // Clusters
 
 namespace Endpoints {

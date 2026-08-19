@@ -33,6 +33,9 @@ CSRC += $(ATCMDDIR)/atcmd_matter.c
 CSRC += $(BTDIR)/matter_blemgr_common.c
 CSRC += $(BTDIR)/matter_blemesh_common.c
 CSRC += $(BTDIR)/matter_blemesh_node_table.c
+CSRC += $(BTDIR)/matter_blemesh_gatt_service.c
+CSRC += $(BTDIR)/matter_blemesh_group_table.c
+CSRC += $(BTDIR)/atcmd_bt_mesh_bridge.c
 
 # Matter KV
 CSRC += $(PORTDIR)/matter_kv.c

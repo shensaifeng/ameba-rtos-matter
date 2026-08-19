@@ -19,8 +19,10 @@
 
 #include <matter_blemesh_common.h>
 #include <matter_blemesh_node_table.h>
+#include <matter_blemesh_gatt_service.h>
 #include <matter_blemgr_common.h>
 #include <kv.h>
+#include <osif.h>
 
 extern int ble_mesh_device_enable(void);
 
@@ -37,7 +39,19 @@ static volatile bool nvs_injected     = false;
  *                              NVS Node Persistence
  *============================================================================*/
 #define MESH_NODES_NVS_KEY  "mesh_nodes"
-#define MESH_NODES_MAX      16
+#define MESH_NODES_MAX      100
+
+#define NVS_NODE_BUF_SIZE   (sizeof(uint32_t) + MESH_NODES_MAX * sizeof(MeshNodeInfo))
+static uint8_t   s_nvs_node_buf[NVS_NODE_BUF_SIZE];
+static MeshNodeInfo s_nodes_work_buf[MESH_NODES_MAX];
+static void     *s_nvs_mutex = NULL;
+
+static void nvs_mutex_init(void)
+{
+    if (!s_nvs_mutex) {
+        osif_mutex_create(&s_nvs_mutex);
+    }
+}
 
 static int nvs_read_nodes(MeshNodeInfo *nodes, uint32_t *count)
 {
@@ -46,25 +60,23 @@ static int nvs_read_nodes(MeshNodeInfo *nodes, uint32_t *count)
         *count = 0;
         return -1;
     }
-    uint8_t buf[sizeof(uint32_t) + MESH_NODES_MAX * sizeof(MeshNodeInfo)];
-    if (sz > (int32_t)sizeof(buf)) {
-        sz = (int32_t)sizeof(buf);
+    if (sz > (int32_t)sizeof(s_nvs_node_buf)) {
+        sz = (int32_t)sizeof(s_nvs_node_buf);
     }
-    rt_kv_get(MESH_NODES_NVS_KEY, buf, sz);
-    memcpy(count, buf, sizeof(uint32_t));
+    rt_kv_get(MESH_NODES_NVS_KEY, s_nvs_node_buf, sz);
+    memcpy(count, s_nvs_node_buf, sizeof(uint32_t));
     if (*count > MESH_NODES_MAX) {
         *count = MESH_NODES_MAX;
     }
-    memcpy(nodes, buf + sizeof(uint32_t), *count * sizeof(MeshNodeInfo));
+    memcpy(nodes, s_nvs_node_buf + sizeof(uint32_t), *count * sizeof(MeshNodeInfo));
     return 0;
 }
 
 static int nvs_write_nodes(const MeshNodeInfo *nodes, uint32_t count)
 {
-    uint8_t buf[sizeof(uint32_t) + MESH_NODES_MAX * sizeof(MeshNodeInfo)];
-    memcpy(buf, &count, sizeof(uint32_t));
-    memcpy(buf + sizeof(uint32_t), nodes, count * sizeof(MeshNodeInfo));
-    return rt_kv_set(MESH_NODES_NVS_KEY, buf,
+    memcpy(s_nvs_node_buf, &count, sizeof(uint32_t));
+    memcpy(s_nvs_node_buf + sizeof(uint32_t), nodes, count * sizeof(MeshNodeInfo));
+    return rt_kv_set(MESH_NODES_NVS_KEY, s_nvs_node_buf,
                      (int32_t)(sizeof(uint32_t) + count * sizeof(MeshNodeInfo)));
 }
 
@@ -75,81 +87,120 @@ static void matter_blemesh_load_nodes_from_nvs(void)
     }
     nvs_injected = true;
 
-    MeshNodeInfo nodes[MESH_NODES_MAX];
+    nvs_mutex_init();
+    osif_mutex_take(s_nvs_mutex, 0xFFFFFFFF);
     uint32_t count = 0;
-    if (nvs_read_nodes(nodes, &count) != 0 || count == 0) {
+    if (nvs_read_nodes(s_nodes_work_buf, &count) != 0 || count == 0) {
         BLEMESH_LOG("No mesh nodes in NVS\r\n");
+        osif_mutex_give(s_nvs_mutex);
         return;
     }
     for (uint32_t i = 0; i < count; i++) {
         BLEMESH_LOG("Loading NVS node[%u]: addr=0x%04x name=%s\r\n",
-                    i, nodes[i].addr, nodes[i].name);
-        matter_blemesh_node_inject(&nodes[i]);
+                    i, s_nodes_work_buf[i].addr, s_nodes_work_buf[i].name);
+        matter_blemesh_node_inject(&s_nodes_work_buf[i]);
     }
     BLEMESH_LOG("Loaded %u node(s) from NVS\r\n", (unsigned)count);
+    osif_mutex_give(s_nvs_mutex);
 }
+
+__attribute__((weak)) void matter_blemesh_gatt_notify_node_added(const MeshNodeInfo *node) { (void)node; }
+__attribute__((weak)) void matter_blemesh_gatt_notify_node_removed(uint16_t addr) { (void)addr; }
 
 void matter_blemesh_node_add_persistent(const MeshNodeInfo *node)
 {
-    MeshNodeInfo nodes[MESH_NODES_MAX];
+    nvs_mutex_init();
+    osif_mutex_take(s_nvs_mutex, 0xFFFFFFFF);
     uint32_t count = 0;
-    nvs_read_nodes(nodes, &count);
+    nvs_read_nodes(s_nodes_work_buf, &count);
 
     for (uint32_t i = 0; i < count; i++) {
-        if (nodes[i].addr == node->addr) {
+        if (s_nodes_work_buf[i].addr == node->addr) {
             BLEMESH_LOG("Node 0x%04x already in NVS, skip\r\n", node->addr);
+            osif_mutex_give(s_nvs_mutex);
             return;
         }
     }
     if (count >= MESH_NODES_MAX) {
         BLEMESH_LOG("NVS node table full (%d)\r\n", MESH_NODES_MAX);
+        osif_mutex_give(s_nvs_mutex);
         return;
     }
-    nodes[count++] = *node;
-    nvs_write_nodes(nodes, count);
+    s_nodes_work_buf[count++] = *node;
+    nvs_write_nodes(s_nodes_work_buf, count);
     matter_blemesh_node_inject(node);
     BLEMESH_LOG("Persisted and injected node 0x%04x [%s]\r\n",
                 node->addr, node->name);
+    osif_mutex_give(s_nvs_mutex);
+    matter_blemesh_gatt_notify_node_added(node);
 }
 
 void matter_blemesh_node_remove_persistent(uint16_t addr)
 {
-    MeshNodeInfo nodes[MESH_NODES_MAX];
+    nvs_mutex_init();
+    osif_mutex_take(s_nvs_mutex, 0xFFFFFFFF);
     uint32_t count = 0;
-    if (nvs_read_nodes(nodes, &count) != 0) {
+    if (nvs_read_nodes(s_nodes_work_buf, &count) != 0) {
+        osif_mutex_give(s_nvs_mutex);
         return;
     }
     for (uint32_t i = 0; i < count; i++) {
-        if (nodes[i].addr == addr) {
-            nodes[i] = nodes[--count]; /* swap with last */
-            nvs_write_nodes(nodes, count);
+        if (s_nodes_work_buf[i].addr == addr) {
+            s_nodes_work_buf[i] = s_nodes_work_buf[--count];
+            nvs_write_nodes(s_nodes_work_buf, count);
             matter_blemesh_node_remove(addr);
             BLEMESH_LOG("Removed node 0x%04x from NVS\r\n", addr);
+            osif_mutex_give(s_nvs_mutex);
+            matter_blemesh_gatt_notify_node_removed(addr);
             return;
         }
     }
     BLEMESH_LOG("Node 0x%04x not found in NVS\r\n", addr);
+    osif_mutex_give(s_nvs_mutex);
 }
 
 void matter_blemesh_node_list_nvs(void)
 {
-    MeshNodeInfo nodes[MESH_NODES_MAX];
+    nvs_mutex_init();
+    osif_mutex_take(s_nvs_mutex, 0xFFFFFFFF);
     uint32_t count = 0;
-    if (nvs_read_nodes(nodes, &count) != 0 || count == 0) {
+    if (nvs_read_nodes(s_nodes_work_buf, &count) != 0 || count == 0) {
         printf("[BLEMESH] NVS node table is empty\r\n");
+        osif_mutex_give(s_nvs_mutex);
         return;
     }
     printf("[BLEMESH] NVS nodes (%u):\r\n", (unsigned)count);
     for (uint32_t i = 0; i < count; i++) {
-        uint16_t ep = matter_blemesh_get_endpoint_id(nodes[i].addr);
+        uint16_t ep = matter_blemesh_get_endpoint_id(s_nodes_work_buf[i].addr);
         if (ep != 0xFFFF) {
             printf("  [%u] addr=0x%04x type=%u name=%-20s -> EP%u\r\n",
-                   i, nodes[i].addr, nodes[i].device_type, nodes[i].name, ep);
+                   i, s_nodes_work_buf[i].addr, s_nodes_work_buf[i].device_type,
+                   s_nodes_work_buf[i].name, ep);
         } else {
             printf("  [%u] addr=0x%04x type=%u name=%-20s -> (not active)\r\n",
-                   i, nodes[i].addr, nodes[i].device_type, nodes[i].name);
+                   i, s_nodes_work_buf[i].addr, s_nodes_work_buf[i].device_type,
+                   s_nodes_work_buf[i].name);
         }
     }
+    osif_mutex_give(s_nvs_mutex);
+}
+
+int matter_blemesh_node_list_get(MeshNodeInfo *out, uint32_t *count, uint32_t max)
+{
+    nvs_mutex_init();
+    osif_mutex_take(s_nvs_mutex, 0xFFFFFFFF);
+    uint32_t n = 0;
+    int rc = nvs_read_nodes(s_nodes_work_buf, &n);
+    if (rc != 0 || n == 0) {
+        *count = 0;
+        osif_mutex_give(s_nvs_mutex);
+        return rc;
+    }
+    if (n > max) n = max;
+    memcpy(out, s_nodes_work_buf, n * sizeof(MeshNodeInfo));
+    *count = n;
+    osif_mutex_give(s_nvs_mutex);
+    return 0;
 }
 
 /*============================================================================*
@@ -335,6 +386,8 @@ void matter_blemesh_post_commissioning_init(void)
     rtk_bt_mesh_stack_set_device_info_display(&dev_info);
 
     BLEMESH_LOG("BLE Mesh post-commissioning init complete, waiting for stack ready event\r\n");
+
+    matter_blemesh_gatt_service_init();
 }
 
 void matter_blemesh_onoff_set(uint16_t dst_addr, uint8_t on_off)

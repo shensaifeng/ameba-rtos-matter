@@ -31,27 +31,27 @@ void matter_lwip_dhcp(void)
     netif_set_link_up(&xnetif[0]);
     matter_wifi_set_autoreconnect(0);
 
-    LwIP_DHCP(0, DHCP_START);
+    lwip_dhcp(0, DHCP_START);
 }
 
 void matter_lwip_releaseip(void)
 {
-    LwIP_ReleaseIP(0);
+    lwip_dhcp_stop(0);
 }
 
 unsigned char *matter_LwIP_GetIP(uint8_t idx)
 {
-    return LwIP_GetIP(idx);
+    return lwip_get_ip(idx);
 }
 
 unsigned char *matter_LwIP_GetGW(uint8_t idx)
 {
-    return LwIP_GetGW(idx);
+    return lwip_get_gw(idx);
 }
 
 uint8_t *matter_LwIP_GetMASK(uint8_t idx)
 {
-    return LwIP_GetMASK(idx);
+    return lwip_get_mask(idx);
 }
 
 #if LWIP_IPV6
@@ -69,7 +69,7 @@ uint8_t *LwIP_GetIPv6_global(uint8_t idx)
 void matter_lwip_dhcp6(void)
 {
 #if LWIP_IPV6_DHCP6 && (LWIP_VERSION_MAJOR >= 2) && (LWIP_VERSION_MINOR >= 1)
-    LwIP_DHCP6(0, DHCP6_START);
+    lwip_dhcp(0, DHCP6_START);
 #else
     struct netif *pnetif = NULL;
 
@@ -123,16 +123,16 @@ static void matter_LwIP_IP_Address_Request_thread(void *pvParameters)
     (defined(CONFIG_AMEBARTOS_V1_1) && (CONFIG_AMEBARTOS_V1_1 == 1))
 #if LWIP_IPV4
     while (dhcp_ret != DHCP_ADDRESS_ASSIGNED) {
-        dhcp_ret = LwIP_DHCP(0, DHCP_START);
+        dhcp_ret = lwip_dhcp(0, DHCP_START);
     }
 #endif
 #if LWIP_IPV6
-    LwIP_AUTOIP_IPv6(pnetif);
+    lwip_autoip_ipv6(0);
     matter_lwip_dhcp6();
 #endif
 #elif defined(CONFIG_AMEBARTOS_V1_2) && (CONFIG_AMEBARTOS_V1_2 == 1)
     while (dhcp_ret != DHCP_ADDRESS_ASSIGNED) {
-        dhcp_ret = LwIP_IP_Address_Request(NETIF_WLAN_STA_INDEX);
+        dhcp_ret = lwip_request_ip(NETIF_WLAN_STA_INDEX);
     }
 #if LWIP_IPV6
     matter_lwip_dhcp6();

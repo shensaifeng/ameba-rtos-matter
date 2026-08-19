@@ -11,6 +11,7 @@
 #define MATTER_BLEMESH_COMMON_H
 
 #include <stdint.h>
+#include <matter_blemesh_node_table.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -31,6 +32,14 @@ void matter_blemesh_post_commissioning_init(void);
  * @param on_off    1 = ON, 0 = OFF.
  */
 void matter_blemesh_onoff_set(uint16_t dst_addr, uint8_t on_off);
+
+void matter_blemesh_node_add_persistent(const MeshNodeInfo *node);
+void matter_blemesh_node_remove_persistent(uint16_t addr);
+int  matter_blemesh_node_list_get(MeshNodeInfo *out, uint32_t *count, uint32_t max);
+
+/* Weak callbacks — overridden by matter_blemesh_gatt_service.c when GATT is active */
+void matter_blemesh_gatt_notify_node_added(const MeshNodeInfo *node);
+void matter_blemesh_gatt_notify_node_removed(uint16_t addr);
 
 /**
  * @brief Report a Mesh node state change up to the Matter bridged endpoint.

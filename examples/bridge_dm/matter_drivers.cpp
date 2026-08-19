@@ -213,6 +213,11 @@ static void handle_mesh_inject(const MeshNodeEvent &evt)
     EndpointConfig cfg;
     Presets::Endpoints::matter_dimmable_light_preset(&cfg);
 
+    /* BridgedDeviceBasicInformation cluster is required for bridged endpoints */
+    ClusterConfig bridgedBasicInfoCluster;
+    Presets::Clusters::matter_cluster_bridged_device_basic_information_server(&bridgedBasicInfoCluster);
+    cfg.clusterConfigs.push_back(bridgedBasicInfoCluster);
+
     MatterBridgedDeviceOnOff *dev = new MatterBridgedDeviceOnOff(evt.node.name, "Mesh");
     dev->SetReachable(true);
     dev->SetChangeCallback(&HandleDeviceOnOffStatusChanged);
@@ -220,6 +225,13 @@ static void handle_mesh_inject(const MeshNodeEvent &evt)
     chip::EndpointId epId = bridge.addBridgedEndpoint(
         cfg, Span<const EmberAfDeviceType>(kBridgedOnOffDeviceTypes));
     dev->SetEndpointId(epId);
+
+    {
+        chip::DeviceLayer::PlatformMgr().LockChipStack();
+        Clusters::BridgedDeviceBasicInformation::Attributes::NodeLabel::Set(
+            epId, chip::CharSpan::fromCharString(evt.node.name));
+        chip::DeviceLayer::PlatformMgr().UnlockChipStack();
+    }
 
     sMeshEndpointMap.push_back({ evt.node.addr, dev, epId });
     ChipLogProgress(DeviceLayer, "[BRIDGE] mesh 0x%04x -> EP%u [%s]",
