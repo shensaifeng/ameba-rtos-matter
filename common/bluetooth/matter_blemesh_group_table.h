@@ -21,30 +21,19 @@ typedef struct {
     uint16_t members[MESH_GROUP_MEMBERS_MAX];
 } MeshGroupInfo;
 
-typedef struct {
-    uint8_t  type;       /* 0x01=GROUP_ADDED 0x03=MEMBER_ADDED 0x04=MEMBER_REMOVED */
-    uint16_t grp_addr;
-    uint16_t member_addr; /* only for MEMBER_ADDED/REMOVED */
-    uint16_t member_count; /* only for GROUP_ADDED */
-    uint16_t members[MESH_GROUP_MEMBERS_MAX]; /* only for GROUP_ADDED */
-} MeshGroupDiffEvent;
-
-/* Replace the entire group table with the new snapshot.
- * Computes diff vs old table and calls diff_cb for each change.
- * diff_cb may be NULL to skip BB06 notifications.
- */
-void matter_blemesh_group_sync(const MeshGroupInfo *groups, uint32_t count,
-                               void (*diff_cb)(const MeshGroupDiffEvent *ev));
+/* Replace the entire group table with the new snapshot (full overwrite, not a merge). */
+void matter_blemesh_group_sync(const MeshGroupInfo *groups, uint32_t count);
 
 /* Retrieve current group table from NVS */
 int  matter_blemesh_group_list_get(MeshGroupInfo *out, uint32_t *count, uint32_t max);
 
-/* Remove a specific node from every group it belongs to.
- * Calls member_removed_cb(grp_addr, member_addr) for each eviction.
+/* Remove a specific node from every group it belongs to. */
+void matter_blemesh_group_remove_member(uint16_t member_addr);
+
+/* Remove a group entity entirely, identified by its own grp_addr (not as a member
+ * of another group).
  */
-void matter_blemesh_group_remove_member(uint16_t member_addr,
-                                        void (*member_removed_cb)(uint16_t grp_addr,
-                                                                   uint16_t member_addr));
+void matter_blemesh_group_remove(uint16_t grp_addr);
 
 #ifdef __cplusplus
 }

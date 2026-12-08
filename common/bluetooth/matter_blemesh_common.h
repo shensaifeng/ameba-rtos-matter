@@ -37,9 +37,16 @@ void matter_blemesh_node_add_persistent(const MeshNodeInfo *node);
 void matter_blemesh_node_remove_persistent(uint16_t addr);
 int  matter_blemesh_node_list_get(MeshNodeInfo *out, uint32_t *count, uint32_t max);
 
-/* Weak callbacks — overridden by matter_blemesh_gatt_service.c when GATT is active */
-void matter_blemesh_gatt_notify_node_added(const MeshNodeInfo *node);
-void matter_blemesh_gatt_notify_node_removed(uint16_t addr);
+/**
+ * @brief Remove every persisted mesh node/group from NVS and queue a remove
+ *        event for each node, so the CCB task tears down all dynamic
+ *        endpoints.  Lets the bridge be re-provisioned with a fresh (empty)
+ *        ledger without touching Matter fabric / factory resetting.
+ *
+ * NVS is cleared synchronously; the endpoint teardown happens asynchronously
+ * via the node-event queue (call LIST a little later to confirm).
+ */
+void matter_blemesh_nodes_clear_persistent(void);
 
 /**
  * @brief Report a Mesh node state change up to the Matter bridged endpoint.

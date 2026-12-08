@@ -12,6 +12,7 @@
 #include <endpoint_config.h>
 #include <variant>
 #include <vector>
+#include <utility>
 #include <app-common/zap-generated/attribute-type.h>
 #include <app/util/attribute-metadata.h>
 
@@ -394,6 +395,62 @@ public:
         parentEndpointId(DYNAMIC_ENDPOINTS_FIRST_PARENT_ENDPOINT_ID),
         parentNode(node),
         deviceTypeList(deviceTypeList) {}
+
+    /* This class owns raw pointers (dataVersion/endpointMetadata, allocated in
+     * enableEndpoint() and freed in disableEndpoint()).  std::vector<Endpoint>
+     * in Node stores elements by value and may reallocate on push_back() or
+     * shift elements on erase(); a compiler-generated copy constructor would
+     * shallow-copy those raw pointers, leaving multiple Endpoint objects
+     * sharing the same allocation.  A later disableEndpoint() on one copy
+     * frees the memory while other copies keep a dangling pointer, which
+     * then double-frees or corrupts the heap once the vector reallocates.
+     *
+     * Fix: move-only semantics.  Ownership of the raw pointers is transferred
+     * and the source is reset to nullptr so only one object owns them.
+     */
+    Endpoint(const Endpoint &)            = delete;
+    Endpoint &operator=(const Endpoint &) = delete;
+
+    Endpoint(Endpoint &&other) noexcept
+    {
+        *this = std::move(other);
+    }
+    Endpoint &operator=(Endpoint &&other) noexcept
+    {
+        if (this != &other)
+        {
+            /* Release whatever this object currently owns before taking over */
+            resetOwnedState();
+            endpointId       = other.endpointId;
+            endpointIndex    = other.endpointIndex;
+            parentEndpointId = other.parentEndpointId;
+            parentNode       = other.parentNode;
+            dataVersion      = other.dataVersion;
+            other.dataVersion = nullptr;
+            deviceTypeList    = other.deviceTypeList;
+            endpointMetadata  = other.endpointMetadata;
+            other.endpointMetadata = nullptr;
+            clusters            = std::move(other.clusters);
+            enabled             = other.enabled;
+            clusterCollector    = std::move(other.clusterCollector);
+            attributeCollector  = std::move(other.attributeCollector);
+            functionCollector   = std::move(other.functionCollector);
+            acceptedCommandCollector = std::move(other.acceptedCommandCollector);
+            generatedCommandCollector = std::move(other.generatedCommandCollector);
+            eventCollector      = std::move(other.eventCollector);
+        }
+        return *this;
+    }
+
+    ~Endpoint()
+    {
+        /* If the endpoint was enabled and never disabled (e.g. object erased
+         * from the vector while still holding allocations), release them here
+         * to avoid leaking.  double-free is prevented because move assignment
+         * resets the source's pointers to nullptr. */
+        resetOwnedState();
+    }
+
     chip::EndpointId getEndpointId() const;
     Cluster *getCluster(chip::ClusterId clusterId);
     void addCluster(ClusterConfig &clusterConfig);
@@ -405,13 +462,18 @@ public:
     void disableEndpoint();
 
 private:
+    /* Free any allocations this object owns (only those present because the
+     * endpoint was enabled).  Safe to call on a moved-from / default object:
+     * pointers must be nullptr then. */
+    void resetOwnedState();
+
     chip::EndpointId endpointId;
     uint16_t endpointIndex;
     chip::EndpointId parentEndpointId;
     Node* parentNode;
     chip::DataVersion *dataVersion = nullptr;
     Span<const EmberAfDeviceType> deviceTypeList;
-    EmberAfEndpointType *endpointMetadata;
+    EmberAfEndpointType *endpointMetadata = nullptr;
     std::vector<Cluster> clusters;
     bool enabled = false;
 
@@ -441,4 +503,11 @@ private:
     chip::EndpointId endpointCount = ENABLED_FIXED_ENDPOINT_COUNT;
     chip::EndpointId nextEndpointId = FIRST_DYNAMIC_ENDPOINT_ID;
     std::vector<Endpoint> endpoints;
+    /* Dynamic endpoint indices freed by removeEndpoint() and available for
+     * reuse.  Mirrors the "find a free slot" pattern of the reference bridge
+     * (examples/bridge/matter_drivers.cpp): an index passed to
+     * emberAfSetDynamicEndpoint() must map to a CHIP dynamic slot that is not
+     * already occupied, otherwise a newly added endpoint overwrites an
+     * existing one. */
+    std::vector<uint16_t> freeEndpointIndexes;
 };

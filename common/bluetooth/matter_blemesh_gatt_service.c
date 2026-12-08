@@ -3,7 +3,7 @@
  *    SPDX-License-Identifier: Apache-2.0
  *
  *  BLE GATT Service for BLE Mesh Bridge phone sync.
- *  Implements BB01~BB07 per SPEC-mesh-bridge-gatt.md.
+ *  Implements BB01~BB04, BB07 per SPEC-mesh-bridge-gatt_v2.md.
  *
  *  Attribute index map (indices used in notify/write callbacks):
  *   0  Primary Service
@@ -17,14 +17,8 @@
  *   8  BB04 declaration      (NOTIFY)
  *   9  BB04 value
  *  10  BB04 CCCD
- *  11  BB05 declaration      (NOTIFY)
- *  12  BB05 value
- *  13  BB05 CCCD
- *  14  BB06 declaration      (NOTIFY)
- *  15  BB06 value
- *  16  BB06 CCCD
- *  17  BB07 declaration      (WRITE_NO_RSP)
- *  18  BB07 value
+ *  11  BB07 declaration      (WRITE_NO_RSP)
+ *  12  BB07 value
  */
 
 #include <platform_stdlib.h>
@@ -50,12 +44,10 @@
 #define UUID128_BB02 0x02,0xBB,0xF3,0x08,0xD5,0x21,0x6C,0xB2,0x8F,0x4A,0x1B,0x44,0x9C,0x3F,0x7A,0xE5
 #define UUID128_BB03 0x03,0xBB,0xF3,0x08,0xD5,0x21,0x6C,0xB2,0x8F,0x4A,0x1B,0x44,0x9C,0x3F,0x7A,0xE5
 #define UUID128_BB04 0x04,0xBB,0xF3,0x08,0xD5,0x21,0x6C,0xB2,0x8F,0x4A,0x1B,0x44,0x9C,0x3F,0x7A,0xE5
-#define UUID128_BB05 0x05,0xBB,0xF3,0x08,0xD5,0x21,0x6C,0xB2,0x8F,0x4A,0x1B,0x44,0x9C,0x3F,0x7A,0xE5
-#define UUID128_BB06 0x06,0xBB,0xF3,0x08,0xD5,0x21,0x6C,0xB2,0x8F,0x4A,0x1B,0x44,0x9C,0x3F,0x7A,0xE5
 #define UUID128_BB07 0x07,0xBB,0xF3,0x08,0xD5,0x21,0x6C,0xB2,0x8F,0x4A,0x1B,0x44,0x9C,0x3F,0x7A,0xE5
 
 /* ========================================================================= */
-/* Attribute table (19 entries)                                               */
+/* Attribute table (13 entries)                                              */
 /* ========================================================================= */
 #define MESH_BRIDGE_APP_ID   0x09   /* arbitrary ID, must not collide */
 
@@ -74,15 +66,7 @@ static rtk_bt_gatt_attr_t mesh_bridge_attrs[] = {
                 RTK_BT_GATT_CHRC_NOTIFY, RTK_BT_GATT_PERM_NONE),
     RTK_BT_GATT_CCC(RTK_BT_GATT_PERM_READ | RTK_BT_GATT_PERM_WRITE),
 
-    /* 11,12,13 */ RTK_BT_GATT_CHARACTERISTIC(BT_UUID_DECLARE_128(UUID128_BB05),
-                RTK_BT_GATT_CHRC_NOTIFY, RTK_BT_GATT_PERM_NONE),
-    RTK_BT_GATT_CCC(RTK_BT_GATT_PERM_READ | RTK_BT_GATT_PERM_WRITE),
-
-    /* 14,15,16 */ RTK_BT_GATT_CHARACTERISTIC(BT_UUID_DECLARE_128(UUID128_BB06),
-                RTK_BT_GATT_CHRC_NOTIFY, RTK_BT_GATT_PERM_NONE),
-    RTK_BT_GATT_CCC(RTK_BT_GATT_PERM_READ | RTK_BT_GATT_PERM_WRITE),
-
-    /* 17,18 */ RTK_BT_GATT_CHARACTERISTIC(BT_UUID_DECLARE_128(UUID128_BB07),
+    /* 11,12 */ RTK_BT_GATT_CHARACTERISTIC(BT_UUID_DECLARE_128(UUID128_BB07),
                 RTK_BT_GATT_CHRC_WRITE_WITHOUT_RESP, RTK_BT_GATT_PERM_WRITE),
 };
 
@@ -91,9 +75,7 @@ static rtk_bt_gatt_attr_t mesh_bridge_attrs[] = {
 #define IDX_BB02_VAL   4
 #define IDX_BB03_VAL   7
 #define IDX_BB04_VAL   9
-#define IDX_BB05_VAL  12
-#define IDX_BB06_VAL  15
-#define IDX_BB07_VAL  18
+#define IDX_BB07_VAL  12
 
 /* ========================================================================= */
 /* Connection tracking                                                        */
@@ -180,12 +162,6 @@ static void bb02_send_bb07_del_result(uint8_t status, uint16_t addr)
     bb_notify(IDX_BB02_VAL, buf, sizeof(buf));
 }
 
-static void bb02_send_bb07_list_started(void)
-{
-    uint8_t buf[3] = { BB02_SOURCE_BB07, BB_STATUS_OK, 0x03 };
-    bb_notify(IDX_BB02_VAL, buf, sizeof(buf));
-}
-
 /* ========================================================================= */
 /* BB04 — group sync result                                                   */
 /* ========================================================================= */
@@ -194,112 +170,6 @@ static void bb04_send(uint8_t status, uint16_t grp_count)
     uint8_t buf[3] = { status,
                        (uint8_t)(grp_count & 0xFF), (uint8_t)(grp_count >> 8) };
     bb_notify(IDX_BB04_VAL, buf, sizeof(buf));
-}
-
-/* ========================================================================= */
-/* BB05 — node event notification                                             */
-/* ========================================================================= */
-#define BB05_NODE_ADDED   0x01
-#define BB05_NODE_REMOVED 0x02
-#define BB05_LIST_ITEM    0x03
-#define BB05_LIST_DONE    0xFF
-
-static void bb05_send_node(uint8_t event_type, const MeshNodeInfo *node)
-{
-    uint16_t ep = matter_blemesh_get_endpoint_id(node->addr);
-    uint8_t  active = (ep != 0xFFFF) ? 1 : 0;
-    uint8_t  name_len = (uint8_t)strlen(node->name);
-    if (name_len > 31) name_len = 31;
-
-    uint8_t buf[1 + 2 + 1 + 1 + 31 + 2 + 1];
-    uint8_t *p = buf;
-    *p++ = event_type;
-    *p++ = (uint8_t)(node->addr & 0xFF);
-    *p++ = (uint8_t)(node->addr >> 8);
-    *p++ = node->device_type;
-    *p++ = name_len;
-    memcpy(p, node->name, name_len); p += name_len;
-    *p++ = (uint8_t)(ep & 0xFF);
-    *p++ = (uint8_t)(ep >> 8);
-    *p++ = active;
-
-    bb_notify(IDX_BB05_VAL, buf, (uint16_t)(p - buf));
-}
-
-static void bb05_send_removed(uint16_t addr)
-{
-    uint8_t buf[3] = { BB05_NODE_REMOVED,
-                       (uint8_t)(addr & 0xFF), (uint8_t)(addr >> 8) };
-    bb_notify(IDX_BB05_VAL, buf, sizeof(buf));
-}
-
-static void bb05_send_list_done(void)
-{
-    uint8_t b = BB05_LIST_DONE;
-    bb_notify(IDX_BB05_VAL, &b, 1);
-}
-
-/* ========================================================================= */
-/* BB06 — group event notification                                            */
-/* ========================================================================= */
-#define BB06_GROUP_ADDED    0x01
-/* 0x02 GROUP_REMOVED not implemented */
-#define BB06_MEMBER_ADDED   0x03
-#define BB06_MEMBER_REMOVED 0x04
-#define BB06_FULL_DUMP_DONE 0xFF
-
-static void bb06_send_group_added(uint16_t grp_addr,
-                                  const uint16_t *members, uint16_t cnt)
-{
-    /* [0x01][grp_lo][grp_hi][cnt_lo][cnt_hi][m0_lo][m0_hi]... */
-    uint8_t buf[5 + MESH_GROUP_MEMBERS_MAX * 2];
-    uint8_t *p = buf;
-    *p++ = BB06_GROUP_ADDED;
-    *p++ = (uint8_t)(grp_addr & 0xFF); *p++ = (uint8_t)(grp_addr >> 8);
-    *p++ = (uint8_t)(cnt & 0xFF);      *p++ = (uint8_t)(cnt >> 8);
-    for (uint16_t i = 0; i < cnt; i++) {
-        *p++ = (uint8_t)(members[i] & 0xFF);
-        *p++ = (uint8_t)(members[i] >> 8);
-    }
-    bb_notify(IDX_BB06_VAL, buf, (uint16_t)(p - buf));
-}
-
-static void bb06_send_member_event(uint8_t type, uint16_t grp_addr, uint16_t member_addr)
-{
-    uint8_t buf[5] = { type,
-                       (uint8_t)(grp_addr & 0xFF),   (uint8_t)(grp_addr >> 8),
-                       (uint8_t)(member_addr & 0xFF), (uint8_t)(member_addr >> 8) };
-    bb_notify(IDX_BB06_VAL, buf, sizeof(buf));
-}
-
-static void bb06_send_full_dump_done(void)
-{
-    uint8_t b = BB06_FULL_DUMP_DONE;
-    bb_notify(IDX_BB06_VAL, &b, 1);
-}
-
-/* Callback used by matter_blemesh_group_sync() */
-static void on_group_diff(const MeshGroupDiffEvent *ev)
-{
-    switch (ev->type) {
-    case 0x01: /* GROUP_ADDED */
-        bb06_send_group_added(ev->grp_addr, ev->members, ev->member_count);
-        break;
-    case 0x03: /* MEMBER_ADDED */
-        bb06_send_member_event(BB06_MEMBER_ADDED, ev->grp_addr, ev->member_addr);
-        break;
-    case 0x04: /* MEMBER_REMOVED */
-        bb06_send_member_event(BB06_MEMBER_REMOVED, ev->grp_addr, ev->member_addr);
-        break;
-    default:
-        break;
-    }
-}
-
-/* Callback used by matter_blemesh_group_remove_member() */
-static void on_member_removed_from_group(uint16_t grp_addr, uint16_t member_addr)
-{
-    bb06_send_member_event(BB06_MEMBER_REMOVED, grp_addr, member_addr);
 }
 
 /* ========================================================================= */
@@ -372,11 +242,11 @@ static void bb01_handle_write(const uint8_t *data, uint16_t len)
 static void bb03_commit_current_group(void)
 {
     if (s_bb03.received_groups >= BB03_GROUPS_MAX) return;
-    s_bb03.groups[s_bb03.received_groups] = (MeshGroupInfo){
-        .grp_addr     = s_bb03.cur_grp_addr,
-        .member_count = s_bb03.cur_member_received,
-    };
-    /* members already written into s_bb03.groups[received_groups].members */
+    /* Assign fields individually — a compound-literal assignment here would
+     * zero-init the untouched `members[]` array and wipe the DATA entries
+     * already written into s_bb03.groups[received_groups].members. */
+    s_bb03.groups[s_bb03.received_groups].grp_addr     = s_bb03.cur_grp_addr;
+    s_bb03.groups[s_bb03.received_groups].member_count = s_bb03.cur_member_received;
     s_bb03.received_groups++;
 }
 
@@ -431,7 +301,7 @@ static void bb03_handle_write(const uint8_t *data, uint16_t len)
         if (s_bb03.cur_member_received > 0 || s_bb03.cur_grp_addr != 0) {
             bb03_commit_current_group();
         }
-        matter_blemesh_group_sync(s_bb03.groups, s_bb03.received_groups, on_group_diff);
+        matter_blemesh_group_sync(s_bb03.groups, s_bb03.received_groups);
         bb04_send(BB_STATUS_OK, s_bb03.received_groups);
         GATT_LOG("BB03 DONE, synced %u groups\r\n", s_bb03.received_groups);
         memset(&s_bb03, 0, sizeof(s_bb03));
@@ -442,27 +312,7 @@ static void bb03_handle_write(const uint8_t *data, uint16_t len)
 /* BB07 command dispatch                                                      */
 /* ========================================================================= */
 /* Static to avoid large stack allocations; BB07 commands are sequential */
-static MeshNodeInfo  s_cmd_nodes[BB01_NODES_MAX];
-static MeshGroupInfo s_cmd_groups[MESH_GROUPS_MAX];
-
-static void bb07_cmd_full_dump(void)
-{
-    uint32_t ncount = 0;
-    matter_blemesh_node_list_get(s_cmd_nodes, &ncount, BB01_NODES_MAX);
-    for (uint32_t i = 0; i < ncount; i++) {
-        bb05_send_node(BB05_LIST_ITEM, &s_cmd_nodes[i]);
-    }
-    bb05_send_list_done();
-
-    uint32_t gcount = 0;
-    matter_blemesh_group_list_get(s_cmd_groups, &gcount, MESH_GROUPS_MAX);
-    for (uint32_t i = 0; i < gcount; i++) {
-        bb06_send_group_added(s_cmd_groups[i].grp_addr,
-                              s_cmd_groups[i].members,
-                              s_cmd_groups[i].member_count);
-    }
-    bb06_send_full_dump_done();
-}
+static MeshNodeInfo s_cmd_nodes[BB01_NODES_MAX];
 
 static void bb07_cmd_del_node(uint16_t addr)
 {
@@ -476,38 +326,21 @@ static void bb07_cmd_del_node(uint16_t addr)
         bb02_send_bb07_del_result(BB_STATUS_NOT_FOUND, addr);
         return;
     }
-    matter_blemesh_group_remove_member(addr, on_member_removed_from_group);
+    /* Group/member cleanup happens inside matter_blemesh_node_remove_persistent()
+     * so AT del and BB07 DEL_NODE share identical behavior. */
     matter_blemesh_node_remove_persistent(addr);
     bb02_send_bb07_del_result(BB_STATUS_OK, addr);
-}
-
-static void bb07_cmd_list_nodes(void)
-{
-    bb02_send_bb07_list_started();
-
-    uint32_t ncount = 0;
-    matter_blemesh_node_list_get(s_cmd_nodes, &ncount, BB01_NODES_MAX);
-    for (uint32_t i = 0; i < ncount; i++) {
-        bb05_send_node(BB05_LIST_ITEM, &s_cmd_nodes[i]);
-    }
-    bb05_send_list_done();
 }
 
 static void bb07_handle_write(const uint8_t *data, uint16_t len)
 {
     if (len < 1) return;
     switch (data[0]) {
-    case 0x01:
-        bb07_cmd_full_dump();
-        break;
     case 0x02:
         if (len >= 3) {
             uint16_t addr = (uint16_t)(data[1] | (data[2] << 8));
             bb07_cmd_del_node(addr);
         }
-        break;
-    case 0x03:
-        bb07_cmd_list_nodes();
         break;
     default:
         GATT_LOG("BB07 unknown cmd 0x%02x\r\n", data[0]);
@@ -599,15 +432,4 @@ void matter_blemesh_gatt_service_init(void)
     } else {
         GATT_LOG("Service registered OK\r\n");
     }
-}
-
-/* Strong override for the weak stubs in matter_blemesh_common.c */
-void matter_blemesh_gatt_notify_node_added(const MeshNodeInfo *node)
-{
-    bb05_send_node(BB05_NODE_ADDED, node);
-}
-
-void matter_blemesh_gatt_notify_node_removed(uint16_t addr)
-{
-    bb05_send_removed(addr);
 }

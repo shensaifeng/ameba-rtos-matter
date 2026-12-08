@@ -781,8 +781,31 @@ void Endpoint::enableEndpoint()
         free(evt);
     }
 
+    /* Null the pointers so the destructor / resetOwnedState() will not
+     * double-free these allocations.  endpointType is the local metadata
+     * that was never transferred to this->endpointMetadata on failure. */
     free(dataVersion);
     free(endpointType);
+    dataVersion      = nullptr;
+    endpointMetadata = nullptr;
+}
+
+void Endpoint::resetOwnedState()
+{
+    /* The endpoint's CHIP-side allocations are freed by disableEndpoint().
+     * If this object still has ownership (enabled but never disabled), free
+     * them here so a vector erase / object teardown does not leak.  After a
+     * move-out the pointers are nullptr, so double-free cannot happen. */
+    if (dataVersion != nullptr)
+    {
+        free(dataVersion);
+        dataVersion = nullptr;
+    }
+    if (endpointMetadata != nullptr)
+    {
+        free(endpointMetadata);
+        endpointMetadata = nullptr;
+    }
 }
 
 void Endpoint::disableEndpoint()
@@ -836,7 +859,9 @@ void Endpoint::disableEndpoint()
     }
 
     free(dataVersion);
+    dataVersion       = nullptr;
     free(endpointMetadata);
+    endpointMetadata  = nullptr;
 
     char key[64];
 
@@ -885,7 +910,24 @@ chip::EndpointId Node::getNextEndpointId() const
 
 chip::EndpointId Node::addEndpoint(const EndpointConfig &endpointConfig, Span<const EmberAfDeviceType> deviceTypeList)
 {
-    Endpoint endpoint(this, nextEndpointId, endpointCount, deviceTypeList);
+    /* Pick a free CHIP dynamic-index slot when one was reclaimed by a previous
+     * removeEndpoint(); otherwise allocate a fresh one at the current count.
+     * emberAfSetDynamicEndpoint() maps index -> realIndex = index + FIXED_ENDPOINT_COUNT,
+     * and a slot must stay unique per enabled endpoint - reusing the count when
+     * an earlier remove already released a lower slot would collide with a
+     * surviving endpoint that kept its slot. */
+    uint16_t dynamicIndex;
+    if (!freeEndpointIndexes.empty())
+    {
+        dynamicIndex = freeEndpointIndexes.back();
+        freeEndpointIndexes.pop_back();
+    }
+    else
+    {
+        dynamicIndex = static_cast<uint16_t>(endpointCount);
+    }
+
+    Endpoint endpoint(this, nextEndpointId, dynamicIndex, deviceTypeList);
     // Set parentEndpointId based on the previous endpoint's endpointId
     if (!endpoints.empty())
     {
@@ -923,7 +965,9 @@ chip::EndpointId Node::addEndpoint(const EndpointConfig &endpointConfig, Span<co
         }
         endpoint.addCluster(cluster);
     }
-    endpoints.push_back(endpoint);
+    /* Move the endpoint into the vector: Endpoint is move-only now to keep
+     * ownership of its raw pointer members unambiguous. */
+    endpoints.push_back(std::move(endpoint));
     endpointCount++;
     nextEndpointId++;
 
@@ -947,6 +991,12 @@ void Node::removeEndpoint(chip::EndpointId endpointId)
             ChipLogError(DeviceLayer, "Endpoint not yet disabled!");
             return;
         }
+
+        // Reclaim the CHIP dynamic-index slot this endpoint used so it can be
+        // handed out again by addEndpoint().  Without this, the next added
+        // endpoint would receive an index that collides with a surviving
+        // endpoint's slot (index == endpointCount may already be taken).
+        freeEndpointIndexes.push_back(it->endpointIndex);
 
         // Remove the endpoint from the vector
         endpoints.erase(it);

@@ -28,6 +28,7 @@ extern int ble_matter_adapter_stop_adv(void);
 extern int ble_matter_adapter_config_adv(uint16_t adv_int_min, uint16_t adv_int_max, uint8_t *padv_data, uint8_t padv_data_length);
 extern uint16_t ble_matter_adapter_get_mtu(uint16_t conn_handle);
 extern int ble_matter_adapter_get_device_name(char *device_name);
+extern int ble_matter_adapter_set_device_name(char *device_name);
 extern int ble_matter_adapter_disconnect(uint16_t conn_handle);
 extern int ble_matter_adapter_send_indication(uint16_t conn_handle, uint8_t *data, uint16_t data_length);
 

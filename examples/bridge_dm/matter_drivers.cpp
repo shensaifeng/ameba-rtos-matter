@@ -201,6 +201,9 @@ extern "C" void matter_blemesh_downlink_report(uint16_t src_addr, uint8_t on_off
 
 static void handle_mesh_inject(const MeshNodeEvent &evt)
 {
+    ChipLogProgress(DeviceLayer, "[BRIDGE] inject 0x%04x [%s] enter",
+                    evt.node.addr, evt.node.name);
+
     /* Skip if already mapped */
     for (auto &e : sMeshEndpointMap) {
         if (e.addr == evt.node.addr) {
@@ -222,8 +225,12 @@ static void handle_mesh_inject(const MeshNodeEvent &evt)
     dev->SetReachable(true);
     dev->SetChangeCallback(&HandleDeviceOnOffStatusChanged);
 
+    ChipLogProgress(DeviceLayer, "[BRIDGE] inject 0x%04x calling addBridgedEndpoint...",
+                    evt.node.addr);
     chip::EndpointId epId = bridge.addBridgedEndpoint(
         cfg, Span<const EmberAfDeviceType>(kBridgedOnOffDeviceTypes));
+    ChipLogProgress(DeviceLayer, "[BRIDGE] inject 0x%04x addBridgedEndpoint returned EP%u",
+                    evt.node.addr, epId);
     dev->SetEndpointId(epId);
 
     {
@@ -240,9 +247,16 @@ static void handle_mesh_inject(const MeshNodeEvent &evt)
 
 static void handle_mesh_remove(const MeshNodeEvent &evt)
 {
+    ChipLogProgress(DeviceLayer, "[BRIDGE] remove 0x%04x enter, map size=%u",
+                    evt.node.addr, (unsigned)sMeshEndpointMap.size());
+
     for (auto it = sMeshEndpointMap.begin(); it != sMeshEndpointMap.end(); ++it) {
         if (it->addr == evt.node.addr) {
+            ChipLogProgress(DeviceLayer, "[BRIDGE] remove 0x%04x disabling EP%u...",
+                            evt.node.addr, it->endpointId);
             bridge.removeBridgedEndpoint(it->endpointId);
+            ChipLogProgress(DeviceLayer, "[BRIDGE] remove 0x%04x disabled EP%u, deleting dev...",
+                            evt.node.addr, it->endpointId);
             delete it->dev;
             sMeshEndpointMap.erase(it);
             ChipLogProgress(DeviceLayer, "[BRIDGE] removed mesh 0x%04x", evt.node.addr);
@@ -256,13 +270,26 @@ void matter_customer_bridge_code(void *param)
 {
     (void)param;
     MeshNodeEvent evt;
+    uint32_t idle_timeouts = 0;
 
     ChipLogProgress(DeviceLayer, "[BRIDGE] customer bridge code started, waiting for mesh nodes");
 
     while (1) {
         if (matter_blemesh_node_receive(&evt, 5000) != 0) {
+            /* 5s timeout.  The task stays alive as long as this tick keeps
+             * firing - if it ever stops, the customer-bridge task has died
+             * (hardfault / stack overflow), which is exactly what we suspect
+             * happens after a delete.  Throttled to ~1/min to avoid spam. */
+            if (++idle_timeouts >= 12) {
+                idle_timeouts = 0;
+                ChipLogProgress(DeviceLayer, "[BRIDGE] alive tick, map size=%u",
+                                (unsigned)sMeshEndpointMap.size());
+            }
             continue; /* timeout, nothing to do */
         }
+        idle_timeouts = 0;
+        ChipLogProgress(DeviceLayer, "[BRIDGE] evt type=%d addr=0x%04x",
+                        evt.type, evt.node.addr);
         if (evt.type == MESH_NODE_EVT_INJECT) {
             handle_mesh_inject(evt);
         } else if (evt.type == MESH_NODE_EVT_REMOVE) {

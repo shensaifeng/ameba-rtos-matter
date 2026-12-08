@@ -19,6 +19,7 @@
 
 #include <matter_blemesh_common.h>
 #include <matter_blemesh_node_table.h>
+#include <matter_blemesh_group_table.h>
 #include <matter_blemesh_gatt_service.h>
 #include <matter_blemgr_common.h>
 #include <kv.h>
@@ -104,9 +105,6 @@ static void matter_blemesh_load_nodes_from_nvs(void)
     osif_mutex_give(s_nvs_mutex);
 }
 
-__attribute__((weak)) void matter_blemesh_gatt_notify_node_added(const MeshNodeInfo *node) { (void)node; }
-__attribute__((weak)) void matter_blemesh_gatt_notify_node_removed(uint16_t addr) { (void)addr; }
-
 void matter_blemesh_node_add_persistent(const MeshNodeInfo *node)
 {
     nvs_mutex_init();
@@ -132,7 +130,6 @@ void matter_blemesh_node_add_persistent(const MeshNodeInfo *node)
     BLEMESH_LOG("Persisted and injected node 0x%04x [%s]\r\n",
                 node->addr, node->name);
     osif_mutex_give(s_nvs_mutex);
-    matter_blemesh_gatt_notify_node_added(node);
 }
 
 void matter_blemesh_node_remove_persistent(uint16_t addr)
@@ -151,12 +148,41 @@ void matter_blemesh_node_remove_persistent(uint16_t addr)
             matter_blemesh_node_remove(addr);
             BLEMESH_LOG("Removed node 0x%04x from NVS\r\n", addr);
             osif_mutex_give(s_nvs_mutex);
-            matter_blemesh_gatt_notify_node_removed(addr);
+
+            /* addr may itself be a group pseudo-node (BB01-registered group
+             * address, see SPEC-mesh-bridge-gatt_v2.md sec. 4): remove the
+             * group entity rather than treating it as a member. Otherwise
+             * clean up any membership records for addr across all groups. */
+            matter_blemesh_group_remove(addr);
+            matter_blemesh_group_remove_member(addr);
             return;
         }
     }
     BLEMESH_LOG("Node 0x%04x not found in NVS\r\n", addr);
     osif_mutex_give(s_nvs_mutex);
+}
+
+void matter_blemesh_nodes_clear_persistent(void)
+{
+    nvs_mutex_init();
+    osif_mutex_take(s_nvs_mutex, 0xFFFFFFFF);
+    uint32_t count = 0;
+    if (nvs_read_nodes(s_nodes_work_buf, &count) == 0 && count > 0) {
+        /* Queue a remove for every node so the CCB task tears down each
+         * dynamic endpoint.  Do this before clearing NVS so remove events
+         * carry correct addresses. */
+        for (uint32_t i = 0; i < count; i++) {
+            matter_blemesh_node_remove(s_nodes_work_buf[i].addr);
+            BLEMESH_LOG("Queue remove node 0x%04x\r\n", s_nodes_work_buf[i].addr);
+        }
+    }
+    nvs_write_nodes(NULL, 0);
+    osif_mutex_give(s_nvs_mutex);
+
+    /* Wipe the group table too, so the bridge starts with an empty ledger. */
+    matter_blemesh_group_sync(NULL, 0);
+    BLEMESH_LOG("Cleared all nodes/groups from NVS (%u node(s) queued for removal)\r\n",
+                (unsigned)count);
 }
 
 void matter_blemesh_node_list_nvs(void)

@@ -22,8 +22,7 @@
      MESH_GROUPS_MAX * (sizeof(uint16_t) * 2 + MESH_GROUP_MEMBERS_MAX * sizeof(uint16_t)))
 
 static uint8_t       s_grp_nvs_buf[GRP_NVS_BUF_SIZE];
-static MeshGroupInfo s_old_table[MESH_GROUPS_MAX];
-static MeshGroupInfo s_rm_table[MESH_GROUPS_MAX];  /* scratch for group_remove_member */
+static MeshGroupInfo s_rm_table[MESH_GROUPS_MAX];  /* scratch for group_remove_member/group_remove */
 static void         *s_grp_mutex = NULL;
 
 static void grp_mutex_init(void)
@@ -82,80 +81,13 @@ static void grp_nvs_write(const MeshGroupInfo *groups, uint32_t count)
     rt_kv_set(GROUPS_NVS_KEY, s_grp_nvs_buf, (int32_t)off);
 }
 
-void matter_blemesh_group_sync(const MeshGroupInfo *groups, uint32_t count,
-                               void (*diff_cb)(const MeshGroupDiffEvent *ev))
+void matter_blemesh_group_sync(const MeshGroupInfo *groups, uint32_t count)
 {
     grp_mutex_init();
     osif_mutex_take(s_grp_mutex, 0xFFFFFFFF);
 
-    /* Snapshot old table for diff */
-    uint32_t old_count = 0;
-    grp_nvs_read(s_old_table, &old_count);
-
     if (count > MESH_GROUPS_MAX) count = MESH_GROUPS_MAX;
-
-    /* Persist new table */
     grp_nvs_write(groups, count);
-
-    if (!diff_cb) {
-        osif_mutex_give(s_grp_mutex);
-        return;
-    }
-
-    /* Compute diff against old table */
-    for (uint32_t ni = 0; ni < count; ni++) {
-        const MeshGroupInfo *ng = &groups[ni];
-
-        const MeshGroupInfo *og = NULL;
-        for (uint32_t oi = 0; oi < old_count; oi++) {
-            if (s_old_table[oi].grp_addr == ng->grp_addr) {
-                og = &s_old_table[oi];
-                break;
-            }
-        }
-
-        if (!og) {
-            MeshGroupDiffEvent ev = {0};
-            ev.type = 0x01; /* GROUP_ADDED */
-            ev.grp_addr = ng->grp_addr;
-            ev.member_count = ng->member_count;
-            memcpy(ev.members, ng->members, ng->member_count * sizeof(uint16_t));
-            osif_mutex_give(s_grp_mutex);
-            diff_cb(&ev);
-            osif_mutex_take(s_grp_mutex, 0xFFFFFFFF);
-        } else {
-            for (uint16_t nm = 0; nm < ng->member_count; nm++) {
-                uint8_t found = 0;
-                for (uint16_t om = 0; om < og->member_count; om++) {
-                    if (og->members[om] == ng->members[nm]) { found = 1; break; }
-                }
-                if (!found) {
-                    MeshGroupDiffEvent ev = {0};
-                    ev.type = 0x03; /* MEMBER_ADDED */
-                    ev.grp_addr = ng->grp_addr;
-                    ev.member_addr = ng->members[nm];
-                    osif_mutex_give(s_grp_mutex);
-                    diff_cb(&ev);
-                    osif_mutex_take(s_grp_mutex, 0xFFFFFFFF);
-                }
-            }
-            for (uint16_t om = 0; om < og->member_count; om++) {
-                uint8_t found = 0;
-                for (uint16_t nm = 0; nm < ng->member_count; nm++) {
-                    if (ng->members[nm] == og->members[om]) { found = 1; break; }
-                }
-                if (!found) {
-                    MeshGroupDiffEvent ev = {0};
-                    ev.type = 0x04; /* MEMBER_REMOVED */
-                    ev.grp_addr = og->grp_addr;
-                    ev.member_addr = og->members[om];
-                    osif_mutex_give(s_grp_mutex);
-                    diff_cb(&ev);
-                    osif_mutex_take(s_grp_mutex, 0xFFFFFFFF);
-                }
-            }
-        }
-    }
 
     osif_mutex_give(s_grp_mutex);
 }
@@ -172,8 +104,7 @@ int matter_blemesh_group_list_get(MeshGroupInfo *out, uint32_t *count, uint32_t 
     return rc;
 }
 
-void matter_blemesh_group_remove_member(uint16_t member_addr,
-                                        void (*member_removed_cb)(uint16_t, uint16_t))
+void matter_blemesh_group_remove_member(uint16_t member_addr)
 {
     grp_mutex_init();
     osif_mutex_take(s_grp_mutex, 0xFFFFFFFF);
@@ -189,14 +120,8 @@ void matter_blemesh_group_remove_member(uint16_t member_addr,
         MeshGroupInfo *g = &s_rm_table[i];
         for (uint16_t m = 0; m < g->member_count; m++) {
             if (g->members[m] == member_addr) {
-                uint16_t grp = g->grp_addr;
                 g->members[m] = g->members[--g->member_count];
                 dirty = 1;
-                if (member_removed_cb) {
-                    osif_mutex_give(s_grp_mutex);
-                    member_removed_cb(grp, member_addr);
-                    osif_mutex_take(s_grp_mutex, 0xFFFFFFFF);
-                }
                 /* re-check swapped element at same index */
                 if (m < g->member_count) m--;
             }
@@ -205,5 +130,34 @@ void matter_blemesh_group_remove_member(uint16_t member_addr,
     if (dirty) {
         grp_nvs_write(s_rm_table, count);
     }
+    osif_mutex_give(s_grp_mutex);
+}
+
+void matter_blemesh_group_remove(uint16_t grp_addr)
+{
+    grp_mutex_init();
+    osif_mutex_take(s_grp_mutex, 0xFFFFFFFF);
+
+    uint32_t count = 0;
+    if (grp_nvs_read(s_rm_table, &count) != 0 || count == 0) {
+        osif_mutex_give(s_grp_mutex);
+        return;
+    }
+
+    uint32_t idx = count;
+    for (uint32_t i = 0; i < count; i++) {
+        if (s_rm_table[i].grp_addr == grp_addr) {
+            idx = i;
+            break;
+        }
+    }
+    if (idx == count) {
+        osif_mutex_give(s_grp_mutex);
+        return;
+    }
+
+    s_rm_table[idx] = s_rm_table[--count];
+    grp_nvs_write(s_rm_table, count);
+
     osif_mutex_give(s_grp_mutex);
 }

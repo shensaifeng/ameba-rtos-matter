@@ -10,6 +10,7 @@
 #if defined(CONFIG_BT_MESH_DEVICE_MATTER) && CONFIG_BT_MESH_DEVICE_MATTER
 
 #include <matter_blemesh_node_table.h>
+#include <matter_blemesh_common.h>
 
 #define BRIDGE_AT_LOG(...)  printf("[AT+BLEMESHBRIDGE] " __VA_ARGS__)
 
@@ -18,6 +19,7 @@ static void print_usage(void)
     printf("Usage:\r\n");
     printf("  AT+BLEMESHBRIDGE=add,<addr>,<type>[,<name>]  add node (type 0=onoff)\r\n");
     printf("  AT+BLEMESHBRIDGE=del,<addr>                  remove node\r\n");
+    printf("  AT+BLEMESHBRIDGE=clear                       remove all nodes/groups and teardown all endpoints (no Matter factory reset)\r\n");
     printf("  AT+BLEMESHBRIDGE=list                        show NVS nodes\r\n");
 }
 
@@ -52,6 +54,9 @@ void fBLEMESHBRIDGE(u16 argc, char *argv[])
         }
         uint16_t addr = (uint16_t)strtol(argv[2], NULL, 16);
         matter_blemesh_node_remove_persistent(addr);
+
+    } else if (strcmp(argv[1], "clear") == 0) {
+        matter_blemesh_nodes_clear_persistent();
 
     } else if (strcmp(argv[1], "list") == 0) {
         matter_blemesh_node_list_nvs();
