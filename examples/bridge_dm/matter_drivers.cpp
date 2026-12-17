@@ -5,6 +5,8 @@
 #include <lwip/sockets.h>
 #include <wifi_conf.h>
 
+#include <algorithm>
+
 #include <app/ConcreteAttributePath.h>
 #include <app/reporting/reporting.h>
 #include <app/util/attribute-storage.h>
@@ -215,6 +217,12 @@ static void handle_mesh_inject(const MeshNodeEvent &evt)
 
     EndpointConfig cfg;
     Presets::Endpoints::matter_dimmable_light_preset(&cfg);
+
+    /* Drop LevelControl. */
+    cfg.clusterConfigs.erase(
+        std::remove_if(cfg.clusterConfigs.begin(), cfg.clusterConfigs.end(),
+                       [](const ClusterConfig &c) { return c.clusterId == Clusters::LevelControl::Id; }),
+        cfg.clusterConfigs.end());
 
     /* BridgedDeviceBasicInformation cluster is required for bridged endpoints */
     ClusterConfig bridgedBasicInfoCluster;

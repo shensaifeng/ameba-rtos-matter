@@ -456,7 +456,7 @@ public:
     void addCluster(ClusterConfig &clusterConfig);
     void addCluster(const Cluster &cluster);
     void removeCluster(chip::ClusterId clusterId);
-    chip::EndpointId getParentEndpointId() const;   // This returns the endpointId of the previous endpoint, not to be confused with Cluster::getParentEndpointId
+    chip::EndpointId getParentEndpointId() const;
     void setParentEndpointId(chip::EndpointId parentEndpointId);
     void enableEndpoint();
     void disableEndpoint();

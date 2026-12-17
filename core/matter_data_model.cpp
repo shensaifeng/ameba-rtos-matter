@@ -928,11 +928,6 @@ chip::EndpointId Node::addEndpoint(const EndpointConfig &endpointConfig, Span<co
     }
 
     Endpoint endpoint(this, nextEndpointId, dynamicIndex, deviceTypeList);
-    // Set parentEndpointId based on the previous endpoint's endpointId
-    if (!endpoints.empty())
-    {
-        endpoint.setParentEndpointId(endpoints.back().getEndpointId());
-    }
 
     for (const ClusterConfig &clusterConfig : endpointConfig.clusterConfigs)
     {
@@ -983,9 +978,6 @@ void Node::removeEndpoint(chip::EndpointId endpointId)
 
     if (it != endpoints.end())
     {
-        // Get the index of the endpoint in the vector
-        int index = std::distance(endpoints.begin(), it);
-
         if (it->enabled)
         {
             ChipLogError(DeviceLayer, "Endpoint not yet disabled!");
@@ -1000,20 +992,6 @@ void Node::removeEndpoint(chip::EndpointId endpointId)
 
         // Remove the endpoint from the vector
         endpoints.erase(it);
-
-        // Update the parentEndpointId of subsequent endpoints
-        for (int i = index; i < endpoints.size(); ++i)
-        {
-            if (i > 0)
-            {
-                endpoints[i].setParentEndpointId(endpoints[i - 1].getEndpointId());
-            }
-            else
-            {
-                // If the removed endpoint was the first one, set the parentEndpointId to DYNAMIC_ENDPOINTS_FIRST_PARENT_ENDPOINT_ID
-                endpoints[i].setParentEndpointId(DYNAMIC_ENDPOINTS_FIRST_PARENT_ENDPOINT_ID);
-            }
-        }
     }
     endpointCount--;
 }
